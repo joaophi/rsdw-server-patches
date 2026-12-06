@@ -5,7 +5,7 @@ Unofficial binary hotfixes for the **RuneScape: Dragonwilds dedicated server**
 Jagex ships fixes. **Not affiliated with Jagex. Use at your own risk; keep
 backups of your saves.**
 
-This branch is for **game 1.0.2.1, Steam build 26574459 (CL 260223)**. Each
+This branch is for **game 1.0.2.2, Steam build 26670300 (CL 261625)**. Each
 game version gets its own branch, and the default branch is the latest one.
 On any other build the script changes nothing: every patch reports
 `skipped: bytes differ`.
@@ -28,7 +28,7 @@ instruction change for each one.
 1. **Bow**: the getter `return this->[0x2f0]` (vaddr `0x834e600`) becomes
    null-safe; its caller already handles a null result.
 2. **Facade**: the call `RawPiece->IsBuildingPieceValid()` on a dangling
-   pointer (vaddr `0xa5cef8c`) becomes `xor eax,eax`, so the function takes
+   pointer (vaddr `0xa5cef1c`) becomes `xor eax,eax`, so the function takes
    its own "invalid piece" branch (warning in the log, empty id).
 3. **Save on shutdown**: `ADominionGameMode::PrepareForWorldTeardown()`
    returns the "save deferred" flag (`+0x3a9`), which is almost never set, so
@@ -83,30 +83,43 @@ The patches are byte windows at fixed file offsets, so a new build moves
 them. To port them:
 
 1. Search the new binary for each original window (the left hex string in
-   `patch.sh`). From 1.0.1.x to 1.0.2.1, all of them were found exactly once,
-   just shifted.
+   `patch.sh`). From 1.0.1.x to 1.0.2.1 and to 1.0.2.2, all of them were
+   found exactly once, just shifted.
 2. Confirm each hit is still the same function with the
    `RSDragonwildsServer-Linux-Shipping.sym` file that ships with the server
    (UE symbol format; its addresses are vaddr − `0x200000`). Also check that
    the bug is still there.
 3. Update the offsets (file offset = vaddr − `0x201000` for `.text` in
-   26574459), dry-run `apply`/`revert` on a copy, and check that `revert`
-   gives back a byte-identical Steam copy.
+   26574459 and 26670300), dry-run `apply`/`revert` on a copy, and check that
+   `revert` gives back a byte-identical Steam copy.
+4. **Station load drop** needs more than offsets: its 19 bytes of code hold
+   the `UResourceInventoryComponent` vtable address (the first constant that
+   `InternalConstructor<UResourceInventoryComponent>` stores) and two
+   `rel32` jumps, and its int3 padding can end up inside a function (it did
+   in 1.0.2.2). Pick a new ≥32-byte int3 run, then recompute
+   `rel32 = target − next ip` for the detour `je`, the keep `je` (the
+   instruction after the detour) and the drop `jmp` (the original `je`
+   target). Recomputing the previous build's bytes this way is a good
+   self-check.
 
 ## Verification
 
-On 26574459, all patches run on a live server:
+On 26670300 (1.0.2.2):
 
-- `apply` → `apply` (already applied) → `revert` gives a byte-identical Steam
-  binary (SHA-256 in `patch.sh`). Every patched site was disassembled to check
-  the result.
-- **3** and **4**: checked in the server log (`Save to slot … Success` on
-  `docker stop`; the startup map switches at frame 1 instead of 120).
-- **5**: traced with gdb (the station's accepted inputs before and after
-  `AddExtraRecipes`). Tested by loading a save with Cursed Essence in a
-  Tanner: nothing was dropped, and the essence was saved back.
+- `apply` → `apply` (already applied) → `revert` gives back the unpatched
+  binary (SHA-256 in `patch.sh`; taken by reverting a patched copy, as the
+  pristine download was already patched). Every patched site was disassembled
+  to check the result, and each hit was mapped to its function with the `.sym`.
+- All five are applied on a live server, which starts and reaches
+  `ReadyToJoin`; no player has joined it on this build yet.
+- **3** and **5**: the instructions they change are byte-identical to
+  26574459, where they were tested (`Save to slot … Success` on `docker
+  stop`; a save with Cursed Essence in a Tanner kept it, traced with gdb).
+  **5**'s new vtable, cave and jumps were checked by disassembly; neither was
+  re-tested in a game on this build yet.
+- **1** and **4**: same offsets as in 26574459.
 - **1** and **2**: written from real crash reports (build 26161880) and
-  ported unchanged. The crashes weren't reproduced on purpose.
+  ported since. The crashes weren't reproduced on purpose.
 
 ## License
 

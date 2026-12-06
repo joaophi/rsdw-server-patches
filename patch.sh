@@ -1,6 +1,6 @@
 #!/bin/bash
 # Unofficial hotfixes for the RuneScape: Dragonwilds dedicated server
-# (Steam app 4019830), Linux build 26574459 (game 1.0.2.1, CL 260223).
+# (Steam app 4019830), Linux build 26670300 (game 1.0.2.2, CL 261625).
 #
 #   ./patch.sh status <RSDragonwildsServer-Linux-Shipping>
 #   ./patch.sh apply  <RSDragonwildsServer-Linux-Shipping>
@@ -14,7 +14,7 @@
 # and a different build (neither side matches) is left alone ("skipped").
 set -u
 
-EXPECTED_SHA256=1b779665120e8d0df8c5d481969cdb2d1a4df52441cd5569ad2309ec62da1d26 # unpatched 26574459
+EXPECTED_SHA256=248e13b8f37f052e3591a726c78ee6bc79c2a6df5d22825c11782cd9c950ae11 # unpatched 26670300
 
 function setPatch() { # name, file offset, original hex, patched hex, apply|revert|status
   local name=$1 off=$(($2)) orig=$3 new=$4 mode=$5 cur from to done
@@ -58,11 +58,11 @@ function patchBowCrash() {
 # piece was already freed: when the facade's TJgxNativeObjectPtr no longer
 # resolves to its cached raw FBuildingPiece*, it calls
 # RawPiece->IsBuildingPieceValid() on the dangling pointer. Replace that call
-# (vaddr 0xa5cef8c, 6 bytes: mov rax,[rdi]; call [rax+0x20]) with
+# (vaddr 0xa5cef1c, 6 bytes: mov rax,[rdi]; call [rax+0x20]) with
 # "xor eax,eax; nop4", so a mismatch takes the function's own "invalid piece"
 # branch (logs a warning, returns an empty id).
 function patchFacadeCrash() {
-  setPatch 'Building-facade crash' 0xa3cdf83 \
+  setPatch 'Building-facade crash' 0xa3cdf13 \
     498b7e104839f8740e488b07ff502084 498b7e104839f8740e31c00f1f400084 "$1"
 }
 
@@ -70,12 +70,12 @@ function patchFacadeCrash() {
 # only saves when ADominionGameMode::PrepareForWorldTeardown() returns true,
 # and that returns the "save requested but deferred" flag (+0x3a9), which is
 # almost never set, so a SIGTERM restart loses up to 5 minutes. Make it return
-# "saving enabled" (+0x3a8) instead: 1 byte at vaddr 0xa83cc8b. The startup
+# "saving enabled" (+0x3a8) instead: 1 byte at vaddr 0xa83d22b. The startup
 # map's game mode derives from AGameModeBase, so its teardown never reaches
 # this (no empty-world overwrite). The server must receive SIGTERM (exec it as
 # PID 1 or forward the signal) for this to matter.
 function patchTeardownSave() {
-  setPatch 'Save-on-shutdown' 0xa63bc88 \
+  setPatch 'Save-on-shutdown' 0xa63c228 \
     0fb69fa903000066c787a80300000000 0fb69fa803000066c787a80300000000 "$1"
 }
 
@@ -100,25 +100,25 @@ function patchTravelPause() {
 # (UProcessingStationComponent::AddExtraRecipes) only after the station's
 # inventory was restored. So inputs that only an add-on recipe uses (e.g.
 # Cursed Essence in a Tanner) are deleted on every restart. Detour the reject
-# `je` (vaddr 0xa871244) to 19 bytes in int3 padding after
-# EC_GFp_nistz256_method (vaddr 0xd909310): if the inventory's vtable is
-# UResourceInventoryComponent's (0x251dfc8) keep the item (SetItemAtIndex
-# path, 0xa87124a), else drop it as before (0xa871315). Other inventories and
+# `je` (vaddr 0xa8717e4) to 19 bytes in int3 padding after
+# EC_GFp_nistz256_method (vaddr 0xd909610): if the inventory's vtable is
+# UResourceInventoryComponent's (0x251e0b8) keep the item (SetItemAtIndex
+# path, 0xa8717ea), else drop it as before (0xa8718b5). Other inventories and
 # out-of-range slots are unchanged. The code is written first; the jump only
 # if that worked.
 function patchStationLoadDrop() {
-  local site_orig=000084c00f84cb0000004c89ef4889ee site_new=000084c00f84c68009034c89ef4889ee
+  local site_orig=000084c00f84cb0000004c89ef4889ee site_new=000084c00f84267e09034c89ef4889ee
   local cave_orig=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-  local cave_new=49817d00c8df51020f842c7ff6fce9f27ff6fccccccccccccccccccccccccccc
+  local cave_new=49817d00b8e051020f84cc81f6fce99282f6fccccccccccccccccccccccccccc
   case "$1" in
     apply)
-      setPatch 'Station-load-drop (code)' 0xd708310 $cave_orig $cave_new apply &&
-        setPatch 'Station-load-drop' 0xa670240 $site_orig $site_new apply ;;
+      setPatch 'Station-load-drop (code)' 0xd708610 $cave_orig $cave_new apply &&
+        setPatch 'Station-load-drop' 0xa6707e0 $site_orig $site_new apply ;;
     revert)
-      setPatch 'Station-load-drop' 0xa670240 $site_orig $site_new revert
-      setPatch 'Station-load-drop (code)' 0xd708310 $cave_orig $cave_new revert ;;
+      setPatch 'Station-load-drop' 0xa6707e0 $site_orig $site_new revert
+      setPatch 'Station-load-drop (code)' 0xd708610 $cave_orig $cave_new revert ;;
     status)
-      setPatch 'Station-load-drop' 0xa670240 $site_orig $site_new status ;;
+      setPatch 'Station-load-drop' 0xa6707e0 $site_orig $site_new status ;;
   esac
 }
 
@@ -142,8 +142,8 @@ if [ "$MODE" != "status" ] && [ ! -w "$BIN" ]; then
 fi
 if [ "$MODE" == "status" ] && command -v sha256sum >/dev/null; then
   sum=$(sha256sum "$BIN" | cut -d' ' -f1)
-  [ "$sum" == "$EXPECTED_SHA256" ] && echo "binary: unpatched build 26574459 (Steam copy)" ||
-    echo "binary: patched, or not build 26574459"
+  [ "$sum" == "$EXPECTED_SHA256" ] && echo "binary: unpatched build 26670300 (Steam copy)" ||
+    echo "binary: patched, or not build 26670300"
 fi
 setAllPatches "$MODE"
 true
